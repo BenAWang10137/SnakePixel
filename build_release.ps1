@@ -7,6 +7,10 @@ param(
 $ErrorActionPreference = "Stop"
 
 function Get-PythonCommand {
+    $condaPython = "C:\ProgramData\anaconda3\python.exe"
+    if (Test-Path $condaPython) {
+        return @{ Exec = $condaPython; Args = @() }
+    }
     if (Get-Command py -ErrorAction SilentlyContinue) {
         return @{ Exec = "py"; Args = @("-3") }
     }
@@ -37,7 +41,53 @@ Remove-Item "dist" -Recurse -Force -ErrorAction SilentlyContinue
 $mode = if ($OneFile) { "--onefile" } else { "--onedir" }
 
 Write-Host "[3/4] Building executable ($mode)..."
-& $pyExec @pyArgs -m PyInstaller --noconfirm $mode --windowed --name PixelSnake --add-data "music;music" snake_levels.py
+
+$pythonBase = (& $pyExec @pyArgs -c "import sys; print(sys.base_prefix)").Trim()
+$tkBinDir = Join-Path $pythonBase "Library\bin"
+$tkLibDir = Join-Path $pythonBase "Library\lib"
+
+$pyiArgs = @(
+    "--noconfirm",
+    $mode,
+    "--windowed",
+    "--name", "PixelSnake",
+    "--add-data", "music;music"
+)
+
+$tclDll = Join-Path $tkBinDir "tcl86t.dll"
+$tkDll = Join-Path $tkBinDir "tk86t.dll"
+$tclDir = Join-Path $tkLibDir "tcl8.6"
+$tkDir = Join-Path $tkLibDir "tk8.6"
+
+if (Test-Path $tclDll) {
+    $pyiArgs += @("--add-binary", "$tclDll;.")
+}
+if (Test-Path $tkDll) {
+    $pyiArgs += @("--add-binary", "$tkDll;.")
+}
+
+$extraDlls = @(
+    "libcrypto-3-x64.dll",
+    "liblzma.dll",
+    "libbz2.dll",
+    "ffi.dll"
+)
+foreach ($dll in $extraDlls) {
+    $dllPath = Join-Path $tkBinDir $dll
+    if (Test-Path $dllPath) {
+        $pyiArgs += @("--add-binary", "$dllPath;.")
+    }
+}
+
+if (Test-Path $tclDir) {
+    $pyiArgs += @("--add-data", "$tclDir;tcl8.6")
+}
+if (Test-Path $tkDir) {
+    $pyiArgs += @("--add-data", "$tkDir;tk8.6")
+}
+
+$pyiArgs += "snake_levels.py"
+& $pyExec @pyArgs -m PyInstaller @pyiArgs
 
 if (-not $OneFile -and -not $NoZip) {
     Write-Host "[4/4] Creating zip package..."
